@@ -71,6 +71,7 @@ class TranscriptionServiceRegistry {
         if shouldUseRealtimeTranscription(for: configuration) {
             let streamingService = StreamingTranscriptionService(
                 fluidAudioService: model.provider == .fluidAudio ? fluidAudioTranscriptionService : nil,
+                transcribeCppService: model.provider == .transcribeCpp ? transcribeCppTranscriptionService : nil,
                 onPartialTranscript: onPartialTranscript
             )
             let fallback = service(for: model.provider)
@@ -87,6 +88,6 @@ class TranscriptionServiceRegistry {
 
     func cleanup() async {
         await fluidAudioTranscriptionService.cleanup()
-        cachedTranscribeCppTranscriptionService?.cleanup()
+        await cachedTranscribeCppTranscriptionService?.cleanup()
     }
 }

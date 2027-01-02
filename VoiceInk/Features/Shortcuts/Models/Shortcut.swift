@@ -195,6 +195,11 @@ struct Shortcut: Codable, Equatable, Sendable {
         case .modifierOnly:
             return true
         case .key:
+            // A bare function key is a dedicated trigger, not the start of a chord:
+            // another key pressed while it is held, such as Command-Tab, is deliberate.
+            if modifierFlags.isEmpty, Self.isFunctionKeyCode(keyCode) {
+                return false
+            }
             return keyCode != eventKeyCode
         case .mouseButton:
             return false
@@ -232,6 +237,9 @@ struct Shortcut: Codable, Equatable, Sendable {
     static func isFunctionKeyCode(_ keyCode: UInt16) -> Bool {
         functionKeyCodes.contains(keyCode)
     }
+
+    /// Globe keyboards send keyDown/keyUp with this code right after a short Fn tap. It is the Fn key, not another key.
+    static let globeKeyCode: UInt16 = 179
 
     private static let modifierKeyCodes: Set<UInt16> = [
         UInt16(kVK_Shift),

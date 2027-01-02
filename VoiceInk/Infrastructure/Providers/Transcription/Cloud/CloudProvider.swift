@@ -42,6 +42,8 @@ enum CloudProviderRegistry {
         AssemblyAIProvider(),
         XAIProvider(),
         CartesiaProvider(),
+        ZoomScribeProvider(),
+        SpeechifyProvider(),
         OpenRouterProvider(),
     ]
 
