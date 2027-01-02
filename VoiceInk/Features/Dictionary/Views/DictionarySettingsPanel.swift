@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import SwiftData
 
 struct AutoLearnSectionHeader: View {
     var body: some View {
@@ -7,7 +8,7 @@ struct AutoLearnSectionHeader: View {
             Text("Auto Learn")
             InfoTip(
                 "VoiceInk learns from corrections you make to dictated text.",
-                learnMoreURL: "https://tryvoiceink.com/docs/auto-learn-dictionary"
+                learnMoreURL: DocsLink.autoLearnDictionary
             )
             .accessibilityLabel("Learn about Dictionary Auto Learn")
         }
@@ -31,6 +32,7 @@ struct DictionarySettingsPanel: View {
     @AppStorage(AutoLearnSettings.reviewerProviderKey) private var reviewerProvider = ""
     @AppStorage(AutoLearnSettings.reviewerModelKey) private var reviewerModel = ""
     @AppStorage(AutoLearnSettings.aiReviewModeKey) private var aiReviewMode = AutoLearnSettings.AIReviewMode.automatic
+    @AppStorage(ScreenVocabularySettings.isEnabledKey) private var isScreenVocabularyEnabled = true
     @StateObject private var reviewerAIService = AIService()
     @State private var pendingReviewCount = 0
     @State private var isBackgroundReviewing = false
@@ -51,37 +53,38 @@ struct DictionarySettingsPanel: View {
 
     var body: some View {
         QuickPanelScaffold {
-            Form {
-                Section {
+            SettingsPanelContent(topInset: 76) {
+                SettingsSection {
                     LabeledContent("Quick Add to Dictionary") {
                         ShortcutRecorder(action: .quickAddToDictionary)
                             .controlSize(.small)
                     }
+                    .searchAnchor(.quickAddToDictionary)
                 } header: {
                     Text("Shortcut")
                 }
 
                 autoLearnSection
 
-                Section {
+                SettingsSection {
                     LabeledContent("Export Dictionary") {
                         Button("Export") {
                             exportDictionary()
                         }
                     }
+                    .searchAnchor(.exportDictionary)
 
                     LabeledContent("Import Dictionary") {
                         Button("Import") {
                             chooseDictionaryFile()
                         }
                     }
+                    .searchAnchor(.importDictionary)
                 } header: {
                     Text("Dictionary Data")
                 }
             }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
-            .contentMargins(.top, 68, for: .scrollContent)
+            .searchScrollTarget()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } header: {
             panelHeader
@@ -91,6 +94,9 @@ struct DictionarySettingsPanel: View {
             await checkAutoLearnData()
             await refreshPendingReviewState()
             _ = await reviewerAIService.refreshOllamaAvailability()
+            if isOpenRouterCatalogEmpty {
+                await reviewerAIService.fetchOpenRouterModels()
+            }
         }
         .onChange(of: reviewerConfiguration) { _, _ in
             reviewError = nil
@@ -167,7 +173,7 @@ struct DictionarySettingsPanel: View {
     }
 
     private var autoLearnSection: some View {
-        Section {
+        SettingsSection {
             Toggle("Auto-Learn Dictionary", isOn: $isAutoLearnDictionaryEnabled)
                 .onChange(of: isAutoLearnDictionaryEnabled) { _, isEnabled in
                     Task {
@@ -175,20 +181,33 @@ struct DictionarySettingsPanel: View {
                         await checkAutoLearnData()
                     }
                 }
+                .searchAnchor(.autoLearnDictionary)
 
             if isAutoLearnDictionaryEnabled {
                 aiReviewSetup
                 if !reviewerProvider.isEmpty {
-                    Picker("AI review", selection: $aiReviewMode) {
-                        Text("Automatic").tag(AutoLearnSettings.AIReviewMode.automatic)
-                        Text("Manual").tag(AutoLearnSettings.AIReviewMode.manual)
-                    }
+                    SettingsPicker(
+                        "AI review",
+                        selection: $aiReviewMode,
+                        options: [.automatic, .manual],
+                        title: { $0 == .automatic ? String(localized: "Automatic") : String(localized: "Manual") }
+                    )
+                    .searchAnchor(.aiReview)
                     pendingReviewControls
                 }
                 if reviewerProvider.isEmpty {
                     suggestionThresholdPicker
                 }
             }
+
+            // Independent of Auto-Learn: screen names are used per recording and never saved.
+            Toggle(isOn: $isScreenVocabularyEnabled) {
+                HStack(spacing: 4) {
+                    Text("Use Names on Screen")
+                    InfoTip("Fixes misheard names using the names visible on screen while you record.")
+                }
+            }
+            .searchAnchor(.screenVocabulary)
 
             if dataHealth.needsRepair {
                 Label("Auto-Learn data needs repair.", systemImage: "exclamationmark.triangle")
@@ -204,7 +223,7 @@ struct DictionarySettingsPanel: View {
                     .foregroundStyle(.secondary)
             }
             if let repairError {
-                Text(repairError).foregroundStyle(.red)
+                Text(repairError).foregroundStyle(AppTheme.Status.error)
             }
         } header: {
             AutoLearnSectionHeader()
@@ -213,15 +232,19 @@ struct DictionarySettingsPanel: View {
 
     private var suggestionThresholdPicker: some View {
         LabeledContent {
-            Picker("Suggest after", selection: Binding(
-                get: { AutoLearnSettings.clampedMinimumCorrections(minimumCorrections) },
-                set: { minimumCorrections = $0 }
-            )) {
-                Text("1 correction").tag(1)
-                Text("2 corrections").tag(2)
-                Text("3 corrections").tag(3)
+            SettingsMenuPicker(
+                selection: Binding(
+                    get: { AutoLearnSettings.clampedMinimumCorrections(minimumCorrections) },
+                    set: { minimumCorrections = $0 }
+                ),
+                options: [1, 2, 3]
+            ) { count in
+                switch count {
+                case 1: return String(localized: "1 correction")
+                case 2: return String(localized: "2 corrections")
+                default: return String(localized: "3 corrections")
+                }
             }
-            .labelsHidden()
             .onChange(of: minimumCorrections) { _, _ in
                 Task { await AutoLearnService.shared.suggestionThresholdDidChange() }
             }
@@ -279,7 +302,7 @@ struct DictionarySettingsPanel: View {
             }
         }
         if let reviewError, reviewError != autoLearnFailureMessage {
-            Text(reviewError).foregroundStyle(.red)
+            Text(reviewError).foregroundStyle(AppTheme.Status.error)
         }
     }
 
@@ -333,51 +356,53 @@ struct DictionarySettingsPanel: View {
 
     @ViewBuilder
     private var aiReviewSetup: some View {
-        Picker("AI setup", selection: reviewProviderSelection) {
-            Text("Local Auto-Learn").tag("")
-            ForEach(reviewProviders, id: \.self) { provider in
-                Text(provider.rawValue).tag(provider.rawValue)
+        GroupedAIModelPicker(
+            connectedProviders: reviewProviders,
+            models: { reviewerAIService.availableModels(for: $0) },
+            savedCustomModelID: { reviewerAIService.customModelID(for: $0) },
+            provider: AIProvider(rawValue: reviewerProvider),
+            model: reviewerProvider == AIProvider.localCLI.rawValue ? "" : reviewerModel,
+            onSelect: selectReviewModel,
+            noModelTitle: String(localized: "Local Auto-Learn"),
+            onSelectNoModel: {
+                reviewerModel = ""
+                reviewerProvider = ""
             }
-            if !reviewerProvider.isEmpty,
-                !reviewProviders.contains(where: { $0.rawValue == reviewerProvider }) {
-                Text("\(reviewerProvider) (unavailable)").tag(reviewerProvider)
-            }
-        }
+        )
         if let provider = AIProvider(rawValue: reviewerProvider), provider != .voiceInkRefine {
-            if provider == .localCLI {
-                LabeledContent("AI Model", value: "Default")
-            } else {
-                EnhancementModelPicker(title: "AI Model", provider: provider,
-                    models: reviewModels(for: provider),
-                    savedCustomModelID: reviewerModel, draftModel: $reviewerModel)
-            }
             if !reviewProviders.contains(provider) {
                 Text("Connect this provider in AI Models to resume Auto-Learn review.")
                     .font(.caption).foregroundStyle(.secondary)
-            }
-            if provider == .openRouter || provider == .ollama {
-                Button("Refresh Models") {
-                    Task { await refreshReviewModels(for: provider) }
-                }
             }
         } else if reviewProviders.isEmpty {
             Text("Connect a provider in AI Models to enable AI review.")
                 .font(.caption).foregroundStyle(.secondary)
         }
+        let providers = refreshableReviewProviders
+        if !providers.isEmpty {
+            Button("Refresh Models") {
+                Task {
+                    for provider in providers { await refreshReviewModels(for: provider) }
+                }
+            }
+        }
     }
 
-    private var reviewProviderSelection: Binding<String> {
-        Binding(get: { reviewerProvider }, set: { providerName in
-            reviewerModel = AIProvider(rawValue: providerName).map { defaultReviewModel(for: $0) } ?? ""
-            reviewerProvider = providerName
-        })
+    private var isOpenRouterCatalogEmpty: Bool {
+        reviewProviders.contains(.openRouter) && reviewerAIService.availableModels(for: .openRouter).isEmpty
     }
 
-    private func defaultReviewModel(for provider: AIProvider) -> String {
-        let selected = reviewerAIService.selectedModel(for: provider)
-        let models = reviewerAIService.availableModels(for: provider)
-        if provider.supportsCustomModelID || provider == .localCLI || models.contains(selected) { return selected }
-        return models.first ?? selected
+    // An empty OpenRouter catalog has no menu entries, so it needs a refresh before it can be selected.
+    private var refreshableReviewProviders: [AIProvider] {
+        [.ollama, .openRouter].filter {
+            $0.rawValue == reviewerProvider || ($0 == .openRouter && isOpenRouterCatalogEmpty)
+        }
+    }
+
+    private func selectReviewModel(_ provider: AIProvider, _ model: String) {
+        // The reviewer needs a model name, even for Local CLI.
+        reviewerModel = provider == .localCLI ? provider.defaultModel : model
+        reviewerProvider = provider.rawValue
     }
 
     @MainActor
@@ -387,12 +412,6 @@ struct DictionarySettingsPanel: View {
         case .openRouter: await reviewerAIService.fetchOpenRouterModels()
         default: break
         }
-    }
-
-    private func reviewModels(for provider: AIProvider) -> [String] {
-        var models = reviewerAIService.availableModels(for: provider)
-        if !reviewerModel.isEmpty, !models.contains(reviewerModel) { models.append(reviewerModel) }
-        return models
     }
 
     private func checkAutoLearnData() async {
@@ -433,19 +452,11 @@ struct DictionarySettingsPanel: View {
     private var panelHeader: some View {
         HStack(spacing: 12) {
             Text("Dictionary Settings")
-                .font(.headline)
-                .fontWeight(.semibold)
+                .font(.title3.weight(.semibold))
 
             Spacer()
 
-            AppIconButton(
-                systemName: "xmark",
-                help: "Close",
-                size: 28,
-                iconSize: 14,
-                cornerRadius: AppTheme.Radius.control,
-                action: onDismiss
-            )
+            GlassCloseButton(action: onDismiss)
         }
         .padding(.horizontal, 20)
         .frame(height: QuickPanelMetrics.headerHeight)
